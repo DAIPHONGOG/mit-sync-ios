@@ -17,6 +17,9 @@ struct MitSyncApp: App {
                 .task {
                     await vm.onAppearLoad()
                 }
+                .onOpenURL { url in
+                    vm.handleIncomingURL(url)
+                }
                 .onChange(of: scenePhase) { newPhase in
                     switch newPhase {
                     case .active:

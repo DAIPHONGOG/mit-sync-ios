@@ -59,6 +59,10 @@ private struct ShareUploadView: View {
     private let pinkPrimary = Color(red: 0.925, green: 0.282, blue: 0.600)
     private let pinkBg = Color(red: 0.992, green: 0.957, blue: 0.973)
 
+    var totalSizeBytes: Int64 {
+        items.reduce(0) { $0 + $1.sizeBytes }
+    }
+
     var body: some View {
         ZStack {
             Color.black.opacity(0.35)
@@ -119,6 +123,10 @@ private struct ShareUploadView: View {
                         .background(Color(.secondarySystemBackground))
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 } else {
+                    Text("Đã nhận \(items.count) tệp (\(MediaFormatters.formatMB(totalSizeBytes))) từ Zalo / iOS")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
                     TextField("Ghi chú ngắn (tùy chọn)", text: $caption)
                         .disabled(isUploading)
                         .padding(.horizontal, 12)
@@ -164,6 +172,20 @@ private struct ShareUploadView: View {
                         }
                         .disabled(isUploading)
                     }
+
+                    if !completedSuccess && !isUploading {
+                        Button {
+                            queueToMainAppAndClose()
+                        } label: {
+                            Label("Chuyển sang Mít Sync tải nền (Video nặng)", systemImage: "tray.and.arrow.down.fill")
+                                .font(.caption.weight(.bold))
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: 40)
+                                .background(Color(.secondarySystemBackground))
+                                .foregroundStyle(pinkPrimary)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                    }
                 }
             }
             .padding(20)
@@ -203,8 +225,12 @@ private struct ShareUploadView: View {
             (.video, true),
             (.mpeg4Movie, true),
             (.quickTimeMovie, true),
+            (.heic, false),
+            (.png, false),
+            (.jpeg, false),
             (.image, false),
-            (.fileURL, false)
+            (.fileURL, false),
+            (.data, false)
         ]
 
         for (utType, isVideoHint) in preferredTypes {
@@ -214,7 +240,82 @@ private struct ShareUploadView: View {
                 }
             }
         }
+
+        // Fallback 1: Zalo chia sẻ URL trực tiếp tới tệp cục bộ
+        if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
+           let localURL = await loadLocalURLItem(provider: provider),
+           let copied = copyFromExistingURL(localURL) {
+            return copied
+        }
+
+        // Fallback 2: Zalo chia sẻ đối tượng UIImage trực tiếp từ bộ nhớ đệm
+        if provider.canLoadObject(ofClass: UIImage.self),
+           let memImage = await loadUIImageObject(provider: provider) {
+            return memImage
+        }
+
         return nil
+    }
+
+    private func loadLocalURLItem(provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { cont in
+            provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { item, _ in
+                if let url = item as? URL, url.isFileURL {
+                    cont.resume(returning: url)
+                } else if let data = item as? Data, let str = String(data: data, encoding: .utf8), let url = URL(string: str), url.isFileURL {
+                    cont.resume(returning: url)
+                } else {
+                    cont.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    private func copyFromExistingURL(_ url: URL) -> SharedMediaItem? {
+        let ext = url.pathExtension.lowercased()
+        let isVid = MediaFormatters.supportedVideoExts.contains(ext)
+        let isImg = MediaFormatters.supportedImageExts.contains(ext)
+        guard isVid || isImg else { return nil }
+        let dest = FileManager.default.temporaryDirectory
+            .appendingPathComponent("share_url_\(UUID().uuidString).\(ext)")
+        do {
+            try FileManager.default.copyItem(at: url, to: dest)
+            let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path)
+            let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+            let taken = (attrs?[.creationDate] as? Date) ?? (attrs?[.modificationDate] as? Date) ?? Date()
+            let name = url.lastPathComponent.isEmpty ? "zalo_media.\(ext)" : url.lastPathComponent
+            let mime = MediaFormatters.inferMimeType(fileName: name, isVideo: isVid)
+            return SharedMediaItem(tempURL: dest, fileName: name, mimeType: mime, sizeBytes: size, takenDate: taken)
+        } catch {
+            return nil
+        }
+    }
+
+    private func loadUIImageObject(provider: NSItemProvider) async -> SharedMediaItem? {
+        await withCheckedContinuation { cont in
+            provider.loadObject(ofClass: UIImage.self) { obj, _ in
+                guard let img = obj as? UIImage,
+                      let data = img.jpegData(compressionQuality: 0.95) else {
+                    cont.resume(returning: nil)
+                    return
+                }
+                let name = "zalo_photo_\(Int(Date().timeIntervalSince1970)).jpg"
+                let dest = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("share_img_\(UUID().uuidString).jpg")
+                do {
+                    try data.write(to: dest, options: .atomic)
+                    cont.resume(returning: SharedMediaItem(
+                        tempURL: dest,
+                        fileName: name,
+                        mimeType: "image/jpeg",
+                        sizeBytes: Int64(data.count),
+                        takenDate: Date()
+                    ))
+                } catch {
+                    cont.resume(returning: nil)
+                }
+            }
+        }
     }
 
     private func copyFileRepresentation(provider: NSItemProvider, typeId: String, isVideoHint: Bool) async -> SharedMediaItem? {
@@ -226,7 +327,7 @@ private struct ShareUploadView: View {
                 }
                 let ext = url.pathExtension.lowercased()
                 let isVid = isVideoHint || MediaFormatters.supportedVideoExts.contains(ext)
-                let isImg = MediaFormatters.supportedImageExts.contains(ext) || !isVid
+                let isImg = MediaFormatters.supportedImageExts.contains(ext) || (!isVid && typeId != UTType.data.identifier)
                 if !isVid && !isImg {
                     cont.resume(returning: nil)
                     return
@@ -298,6 +399,32 @@ private struct ShareUploadView: View {
             statusMessage = error.localizedDescription
         }
         isUploading = false
+    }
+
+    private func queueToMainAppAndClose() {
+        var queued = 0
+        for item in items {
+            if (try? SharedUploadQueue.shared.enqueue(
+                tempFileURL: item.tempURL,
+                originalFileName: item.fileName,
+                mimeType: item.mimeType,
+                sizeBytes: item.sizeBytes,
+                takenDate: item.takenDate,
+                caption: caption
+            )) != nil {
+                queued += 1
+            }
+        }
+        isError = false
+        completedSuccess = true
+        statusMessage = "Đã đưa \(queued) tệp vào hàng đợi Mít Sync! Mở app Mít Sync để tự động tải nền."
+        if let url = URL(string: "mitsync://process-queue") {
+            extensionContext?.open(url, completionHandler: nil)
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            cleanupAndClose()
+        }
     }
 
     private func cleanupAndClose() {

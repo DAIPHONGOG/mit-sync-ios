@@ -51,6 +51,68 @@ final class BackupEngine: ObservableObject {
         progress.lastMessage = "Đã tạm dừng đồng bộ theo yêu cầu."
     }
 
+    /// Tự động đẩy các ảnh/video Zalo nặng được chuyển từ Share Extension qua App Group.
+    func drainSharedQueue() async {
+        guard prefs.isLoggedIn, !progress.running else { return }
+        let queued = SharedUploadQueue.shared.pendingItems()
+        guard !queued.isEmpty else { return }
+
+        progress = LiveSyncProgress(running: true, phase: "Đang tải \(queued.count) tệp chuyển từ Zalo...")
+        do {
+            let endpoint = try await api.resolveEndpoint()
+            progress.routeLabel = endpoint.label
+            var uploaded = 0
+            var failed = 0
+
+            for (idx, entry) in queued.enumerated() {
+                let meta = entry.meta
+                let step = idx + 1
+                progress.current = step
+                progress.total = queued.count
+                progress.currentFile = meta.originalFileName
+                progress.currentFileBytesSent = 0
+                progress.currentFileBytesTotal = meta.sizeBytes
+                progress.phase = "Đang tải tệp Zalo \(step)/\(queued.count) (\(endpoint.label))..."
+
+                do {
+                    try await api.uploadMediaFile(
+                        fileURL: entry.fileURL,
+                        fileName: meta.originalFileName,
+                        mimeType: meta.mimeType,
+                        sizeBytes: meta.sizeBytes,
+                        takenDateYMD: MediaFormatters.formatDateYMD(millis: meta.takenMillis),
+                        albumId: prefs.targetAlbumId,
+                        caption: meta.caption,
+                        endpoint: endpoint,
+                        onProgress: { [weak self] sent, total in
+                            Task { @MainActor [weak self] in
+                                self?.progress.currentFileBytesSent = sent
+                                self?.progress.currentFileBytesTotal = total
+                            }
+                        }
+                    )
+                    SharedUploadQueue.shared.remove(id: meta.id)
+                    uploaded += 1
+                } catch {
+                    failed += 1
+                }
+            }
+
+            prefs.lastSyncAt = Int64(Date().timeIntervalSince1970 * 1000.0)
+            progress = LiveSyncProgress(
+                running: false,
+                routeLabel: endpoint.label,
+                current: queued.count,
+                total: queued.count,
+                uploadedCount: uploaded,
+                failedCount: failed,
+                lastMessage: "Đã tải xong \(uploaded)/\(queued.count) tệp từ hàng đợi Zalo!"
+            )
+        } catch {
+            progress = LiveSyncProgress(running: false, lastMessage: error.localizedDescription)
+        }
+    }
+
     private func runSync(manualItems: [PhoneMediaItem]?, isBackground: Bool) async -> Bool {
         guard prefs.isLoggedIn else { return true }
 
@@ -234,6 +296,7 @@ final class BackupEngine: ObservableObject {
                     let finalMime: String
                     let finalSize: Int64
 
+                    var tempPickedCleanupURL: URL?
                     switch item.source {
                     case .photoLibrary(let localId):
                         let exported = try await scanner.exportOriginalFile(assetId: localId)
@@ -254,6 +317,17 @@ final class BackupEngine: ObservableObject {
                         finalName = item.fileName
                         finalMime = item.mimeType
                         finalSize = item.sizeBytes
+                    case .temporaryPickedFile(let fileURL):
+                        tempPickedCleanupURL = fileURL
+                        uploadURL = fileURL
+                        finalName = item.fileName
+                        finalMime = item.mimeType
+                        finalSize = item.sizeBytes
+                    }
+                    defer {
+                        if let cleanup = tempPickedCleanupURL {
+                            try? FileManager.default.removeItem(at: cleanup)
+                        }
                     }
 
                     // Kiểm tra giới hạn video trên kích thước thực sau khi xuất

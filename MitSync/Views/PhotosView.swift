@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PhotosView: View {
     @ObservedObject var vm: MainViewModel
+    @State private var showMediaFilesPicker = false
 
     private let columns = [
         GridItem(.flexible(), spacing: 4),
@@ -10,14 +11,16 @@ struct PhotosView: View {
     ]
 
     var body: some View {
+        let visibleItems = vm.filteredPhoneMedia
+
         VStack(spacing: 0) {
             // Header
-            HStack {
+            HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Ảnh & Video trên iPhone")
                         .font(.headline.weight(.heavy))
                         .foregroundStyle(MitColors.textPrimary)
-                    Text("\(vm.phoneMedia.count) tệp · Chạm để chọn tải lên thủ công")
+                    Text("\(visibleItems.count) tệp đang hiện · Chạm để chọn tải lên")
                         .font(.caption)
                         .foregroundStyle(MitColors.textSecondary)
                 }
@@ -28,29 +31,86 @@ struct PhotosView: View {
                     } label: {
                         Text("Tải (\(vm.selectedManualIds.count))")
                             .font(.caption.weight(.heavy))
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 40)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 38)
                             .background(MitColors.primary)
                             .foregroundStyle(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
                     .accessibilityLabel("Tải lên \(vm.selectedManualIds.count) tệp đã chọn")
+                } else {
+                    Button {
+                        showMediaFilesPicker = true
+                    } label: {
+                        Label("Từ Tệp", systemImage: "doc.badge.plus")
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 38)
+                            .background(MitColors.skyContainer)
+                            .foregroundStyle(MitColors.skyStrong)
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+            .background(MitColors.surface)
+
+            // Filter Chips (Tất cả / Zalo & App / Video / Chưa sao lưu)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(MediaFilterTab.allCases) { tab in
+                        let selected = vm.mediaFilter == tab
+                        let cnt = vm.countForFilter(tab)
+                        Button {
+                            vm.mediaFilter = tab
+                        } label: {
+                            Text("\(tab.rawValue) (\(cnt))")
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(selected ? MitColors.primary : MitColors.background)
+                                .foregroundStyle(selected ? .white : MitColors.textPrimary)
+                                .clipShape(Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(selected ? Color.clear : MitColors.border, lineWidth: 1)
+                                )
+                        }
+                    }
+
+                    if !visibleItems.isEmpty {
+                        Button {
+                            vm.selectAllUnsyncedInCurrentFilter()
+                        } label: {
+                            Text("Chọn chưa lưu")
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(MitColors.skyContainer)
+                                .foregroundStyle(MitColors.skyStrong)
+                                .clipShape(Capsule())
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+            }
             .background(MitColors.surface)
 
             Divider()
 
-            if vm.phoneMedia.isEmpty {
+            if visibleItems.isEmpty {
                 Spacer()
                 VStack(spacing: 10) {
-                    Image(systemName: "photo.on.rectangle.angled")
+                    Image(systemName: vm.mediaFilter == .zaloAndApps ? "bubble.left.and.bubble.right.fill" : "photo.on.rectangle.angled")
                         .font(.largeTitle)
                         .foregroundStyle(MitColors.primary.opacity(0.6))
                         .accessibilityHidden(true)
-                    Text("Chưa tìm thấy ảnh hoặc video nào trên thiết bị.")
+                    Text(vm.mediaFilter == .zaloAndApps
+                         ? "Chưa thấy ảnh/video lưu từ Zalo trong Thư viện Ảnh.\nHãy bấm Lưu ảnh/video trong Zalo, hoặc nhấn giữ ảnh/video trong Zalo → Chia sẻ → Mít Sync, hoặc bấm nút \"Từ Tệp\" ở góc trên!"
+                         : "Chưa tìm thấy ảnh hoặc video nào trong mục này.")
                         .font(.subheadline)
                         .foregroundStyle(MitColors.textSecondary)
                         .multilineTextAlignment(.center)
@@ -60,9 +120,11 @@ struct PhotosView: View {
             } else {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 4) {
-                        ForEach(vm.phoneMedia) { item in
+                        ForEach(visibleItems) { item in
                             let status = vm.statusByAssetId[item.id]
-                            let inScope = item.isExternalFile || vm.selectedAlbumIds.contains(item.bucketId)
+                            let inScope = item.isExternalFile
+                                || vm.selectedAlbumIds.contains(item.bucketId)
+                                || (item.isFromZaloOrExternalApp && vm.selectedAlbumIds.contains(AppConstants.virtualZaloSavedAlbumId))
                             let isPicked = vm.selectedManualIds.contains(item.id)
 
                             MediaGridCell(
@@ -77,6 +139,11 @@ struct PhotosView: View {
                     .padding(6)
                 }
                 .background(MitColors.background)
+            }
+        }
+        .sheet(isPresented: $showMediaFilesPicker) {
+            DocumentMediaFilesPicker { urls in
+                vm.uploadPickedMediaFiles(urls: urls)
             }
         }
     }
@@ -98,10 +165,28 @@ private struct MediaGridCell: View {
                         AssetThumbnailView(assetId: localId, isVideo: item.isVideo, size: CGSize(width: 220, height: 220))
                             .frame(width: geo.size.width, height: geo.size.width)
                             .clipped()
-                    case .externalFile(_, let url):
+                    case .externalFile(_, let url), .temporaryPickedFile(let url):
                         AssetThumbnailView(assetId: nil, externalURL: url, isVideo: item.isVideo, size: CGSize(width: 220, height: 220))
                             .frame(width: geo.size.width, height: geo.size.width)
                             .clipped()
+                    }
+
+                    // Zalo / App badge (top-left)
+                    if item.isFromZaloOrExternalApp {
+                        VStack {
+                            HStack {
+                                Text("Zalo/App")
+                                    .font(.system(size: 8, weight: .heavy))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(MitColors.sky.opacity(0.88))
+                                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                Spacer()
+                            }
+                            .padding(4)
+                            Spacer()
+                        }
                     }
 
                     // Video badge (bottom-left)

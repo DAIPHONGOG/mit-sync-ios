@@ -73,6 +73,8 @@ jobs:
         env:
           BUILD_CONFIG: ${{ github.event.inputs.configuration || 'Release' }}
         run: |
+          VER=$(grep -E 'MARKETING_VERSION:' project.yml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "APP_VER=$VER" >> "$GITHUB_ENV"
           APP_PATH="build/DerivedData/Build/Products/${BUILD_CONFIG}-iphoneos/MitSync.app"
           if [ ! -d "$APP_PATH" ]; then
             echo "::error::Không tìm thấy $APP_PATH"
@@ -81,25 +83,27 @@ jobs:
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
           cd build
-          zip -r -y "MitSync-iOS-v1.1.0-unsigned.ipa" Payload
-          ls -lh "MitSync-iOS-v1.1.0-unsigned.ipa"
+          zip -r -y "MitSync-iOS-v${VER}-unsigned.ipa" Payload
+          cp -f "MitSync-iOS-v${VER}-unsigned.ipa" "MitSync-iOS-unsigned.ipa"
+          ls -lh "MitSync-iOS-v${VER}-unsigned.ipa"
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: MitSync-iOS-IPA
-          path: build/MitSync-iOS-v1.1.0-unsigned.ipa
+          path: build/MitSync-iOS-v${{ env.APP_VER }}-unsigned.ipa
           retention-days: 30
 
       - name: Publish IPA to GitHub Release (latest)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.1.0"
+          TAG="v${APP_VER}"
+          IPA_FILE="build/MitSync-iOS-v${APP_VER}-unsigned.ipa"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "build/MitSync-iOS-v1.1.0-unsigned.ipa" --clobber
+            gh release upload "$TAG" "$IPA_FILE" --clobber
           else
-            gh release create "$TAG" "build/MitSync-iOS-v1.1.0-unsigned.ipa" \
+            gh release create "$TAG" "$IPA_FILE" \
               --title "Mít Sync iOS $TAG" \
-              --notes "Bản build tự động từ GitHub Actions (unsigned IPA dùng cho SideStore / AltStore / Sideloadly)."
+              --notes "Bản build tự động $TAG từ GitHub Actions (unsigned IPA dùng cho AltStore / SideStore / Sideloadly)."
           fi

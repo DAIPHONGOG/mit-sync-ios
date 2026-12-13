@@ -10,6 +10,9 @@ enum AppConstants {
     static let bgRefreshIdentifier = "store.khanhhuyen.mitsync.refresh"
     static let bgProcessingIdentifier = "store.khanhhuyen.mitsync.processing"
 
+    /// ID cho Album thông minh tự gom ảnh & video tải về từ Zalo / mạng xã hội trong Thư viện Ảnh iPhone
+    static let virtualZaloSavedAlbumId = "virtual:zalo_saved_apps"
+
     /// Video / file > 20 MB switches to resumable 8 MB chunks (/api/photos/upload-chunk)
     static let chunkUploadThresholdBytes: Int64 = 20 * 1024 * 1024
     static let chunkSizeBytes: Int = 8 * 1024 * 1024

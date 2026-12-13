@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 struct BackupView: View {
     @ObservedObject var vm: MainViewModel
     @State private var showFolderPicker = false
+    @State private var showMediaFilesPicker = false
+    @State private var showZaloTips = false
 
     private let videoLimitOptions: [(mb: Int, label: String)] = [
         (100, "≤ 100 MB"),
@@ -230,15 +232,29 @@ struct BackupView: View {
                 // 3. Khung Hỗ trợ Zalo iOS & Thư mục ngoài (Ứng dụng Tệp)
                 MitCard(backgroundColor: MitColors.skyContainer, borderColor: MitColors.skyBorder) {
                     HStack(spacing: 8) {
-                        Image(systemName: "film.stack.fill")
+                        Image(systemName: "sparkles.tv.fill")
                             .foregroundStyle(MitColors.sky)
                             .accessibilityHidden(true)
-                        Text("Lấy Ảnh & Video từ Zalo iOS & Tệp")
+                        Text("Lấy Ảnh & Video từ Zalo trên iPhone")
                             .font(.headline.weight(.heavy))
                             .foregroundStyle(MitColors.skyStrong)
+                        Spacer()
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showZaloTips.toggle()
+                            }
+                        } label: {
+                            Text(showZaloTips ? "Ẩn mẹo" : "Hướng dẫn")
+                                .font(.caption2.weight(.heavy))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(MitColors.surface)
+                                .foregroundStyle(MitColors.skyStrong)
+                                .clipShape(Capsule())
+                        }
                     }
 
-                    Text("Trên iPhone, bạn có thể bật đồng bộ Album Zalo / Gần đây, gắn thư mục từ ứng dụng Tệp, hoặc chọn ảnh/video ngay trong Zalo → bấm Chia sẻ → Mít Sync để tải thẳng lên khanhhuyen.store.")
+                    Text("Zalo trên iPhone không tự tạo thư mục riêng mà lưu ảnh (.JPG) & video (.MP4) vào Thư viện chung. Mít Sync v1.2 tự động tách riêng mục \"Ảnh & Video lưu từ Zalo / App\" bên dưới để bạn đồng bộ cực nhanh!")
                         .font(.caption)
                         .foregroundStyle(MitColors.textSecondary)
 
@@ -246,7 +262,7 @@ struct BackupView: View {
                         Button {
                             vm.selectAllZaloAlbums()
                         } label: {
-                            Text("Chọn Album Zalo")
+                            Label("Bật Ảnh/Video Zalo", systemImage: "checkmark.seal.fill")
                                 .font(.caption.weight(.heavy))
                                 .frame(maxWidth: .infinity)
                                 .frame(minHeight: 44)
@@ -256,20 +272,56 @@ struct BackupView: View {
                         }
 
                         Button {
-                            showFolderPicker = true
+                            showMediaFilesPicker = true
                         } label: {
-                            Label("Thêm thư mục Tệp", systemImage: "folder.badge.plus")
+                            Label("Chọn tệp lẻ (Tệp)", systemImage: "doc.badge.plus")
                                 .font(.caption.weight(.bold))
                                 .frame(maxWidth: .infinity)
                                 .frame(minHeight: 44)
                                 .background(MitColors.surface)
-                                .foregroundStyle(MitColors.sky)
+                                .foregroundStyle(MitColors.primaryStrong)
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(MitColors.skyBorder, lineWidth: 1)
+                                        .strokeBorder(MitColors.border, lineWidth: 1)
                                 )
                         }
+                    }
+
+                    Button {
+                        showFolderPicker = true
+                    } label: {
+                        Label("Gắn cả thư mục từ ứng dụng Tệp (iCloud / Trên iPhone)", systemImage: "folder.badge.plus")
+                            .font(.caption.weight(.bold))
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 42)
+                            .background(MitColors.surface)
+                            .foregroundStyle(MitColors.sky)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(MitColors.skyBorder, lineWidth: 1)
+                            )
+                    }
+
+                    if showZaloTips {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("3 cách lấy 100% ảnh & video Zalo trên iPhone:")
+                                .font(.caption.weight(.heavy))
+                                .foregroundStyle(MitColors.skyStrong)
+                            Text("1. Tự động hoàn toàn: Mở Zalo → Cá nhân → Cài đặt → Tin nhắn → bật \"Tự động tải về\" / lưu ảnh cho nhóm Gia đình → bật mục \"Ảnh & Video lưu từ Zalo / App\" ngay bên dưới.")
+                                .font(.caption2)
+                                .foregroundStyle(MitColors.textPrimary)
+                            Text("2. Chia sẻ trực tiếp không cần lưu máy: Nhấn giữ ảnh/video ngay trong khung chat Zalo → chọn Chia sẻ / Khác... → chọn Mít Sync.")
+                                .font(.caption2)
+                                .foregroundStyle(MitColors.textPrimary)
+                            Text("3. Video/ảnh gửi dạng File gốc HD: Trong Zalo lưu vào Tệp, sau đó bấm \"Chọn tệp lẻ (Tệp)\" ở trên để đẩy thẳng lên khanhhuyen.store.")
+                                .font(.caption2)
+                                .foregroundStyle(MitColors.textPrimary)
+                        }
+                        .padding(10)
+                        .background(MitColors.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
 
                     if !vm.externalFolders.isEmpty {
@@ -330,6 +382,11 @@ struct BackupView: View {
         .sheet(isPresented: $showFolderPicker) {
             DocumentFolderPicker { url in
                 vm.addExternalFolder(url: url)
+            }
+        }
+        .sheet(isPresented: $showMediaFilesPicker) {
+            DocumentMediaFilesPicker { urls in
+                vm.uploadPickedMediaFiles(urls: urls)
             }
         }
     }
@@ -435,6 +492,33 @@ struct DocumentFolderPicker: UIViewControllerRepresentable {
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
             if let first = urls.first {
                 onPicked(first)
+            }
+        }
+    }
+}
+
+struct DocumentMediaFilesPicker: UIViewControllerRepresentable {
+    let onPicked: ([URL]) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPicked: onPicked) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let types: [UTType] = [.image, .movie, .video, .mpeg4Movie, .quickTimeMovie]
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPicked: ([URL]) -> Void
+        init(onPicked: @escaping ([URL]) -> Void) { self.onPicked = onPicked }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if !urls.isEmpty {
+                onPicked(urls)
             }
         }
     }

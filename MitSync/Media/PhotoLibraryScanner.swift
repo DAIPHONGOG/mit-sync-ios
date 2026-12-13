@@ -6,6 +6,7 @@ import UIKit
 enum MediaSource: Equatable, Hashable {
     case photoLibrary(localIdentifier: String)
     case externalFile(bookmarkId: String, fileURL: URL)
+    case temporaryPickedFile(fileURL: URL)
 }
 
 struct PhoneMediaItem: Identifiable, Hashable {
@@ -19,10 +20,13 @@ struct PhoneMediaItem: Identifiable, Hashable {
     let sizeBytes: Int64
     let takenMillis: Int64
     let isVideo: Bool
+    let isFromZaloOrExternalApp: Bool
 
     var isExternalFile: Bool {
-        if case .externalFile = source { return true }
-        return false
+        switch source {
+        case .externalFile, .temporaryPickedFile: return true
+        case .photoLibrary: return false
+        }
     }
 }
 
@@ -52,13 +56,34 @@ final class PhotoLibraryScanner {
         await PHPhotoLibrary.requestAuthorization(for: .readWrite)
     }
 
-    /// Quét tất cả Smart Albums (Gần đây, Video, Yêu thích, Ảnh chụp màn hình...) và User Albums (Zalo, album tự tạo...).
+    /// Quét tất cả Smart Albums + User Albums + Album thông minh tự tách Ảnh & Video lưu từ Zalo / Mạng xã hội.
     func scanAlbums(includeVideos: Bool) -> [PhoneAlbumBucket] {
         let status = authorizationStatus()
         guard status == .authorized || status == .limited else { return [] }
 
         var buckets: [PhoneAlbumBucket] = []
         var seenIds = Set<String>()
+
+        // 1. Tạo Album thông minh gom riêng Ảnh & Video tải về từ Zalo / Messenger / App ngoài
+        let savedZaloAssets = fetchSavedFromAppsAssets(includeVideos: includeVideos)
+        if !savedZaloAssets.isEmpty {
+            let videoCount = savedZaloAssets.filter { $0.mediaType == .video }.count
+            let photoCount = savedZaloAssets.count - videoCount
+            buckets.append(
+                PhoneAlbumBucket(
+                    id: AppConstants.virtualZaloSavedAlbumId,
+                    name: "Ảnh & Video lưu từ Zalo / App",
+                    subtitle: "Tự động tách tệp tải về từ Zalo, Messenger...",
+                    itemCount: savedZaloAssets.count,
+                    photoCount: photoCount,
+                    videoCount: videoCount,
+                    isZalo: true,
+                    isCameraRoll: false,
+                    latestAssetId: savedZaloAssets.first?.localIdentifier
+                )
+            )
+            seenIds.insert(AppConstants.virtualZaloSavedAlbumId)
+        }
 
         let smartSubtypes: [PHAssetCollectionSubtype] = [
             .smartAlbumUserLibrary,
@@ -90,6 +115,8 @@ final class PhotoLibraryScanner {
         }
 
         return buckets.sorted { a, b in
+            if a.id == AppConstants.virtualZaloSavedAlbumId { return true }
+            if b.id == AppConstants.virtualZaloSavedAlbumId { return false }
             let aPriority = (a.isCameraRoll || a.isZalo) ? 1 : 0
             let bPriority = (b.isCameraRoll || b.isZalo) ? 1 : 0
             if aPriority != bPriority { return aPriority > bPriority }
@@ -145,22 +172,51 @@ final class PhotoLibraryScanner {
             opts.predicate = NSPredicate(format: "mediaType == %d OR mediaType == %d", PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
         }
 
+        let exclusionSets = buildCameraAndScreenshotSets()
         var items: [PhoneMediaItem] = []
         var seenAssetIds = Set<String>()
 
         if let albumIds, !albumIds.isEmpty {
-            let collections = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: Array(albumIds), options: nil)
-            collections.enumerateObjects { col, _, _ in
-                let colName = col.localizedTitle ?? "Album"
-                let assets = PHAsset.fetchAssets(in: col, options: opts)
-                assets.enumerateObjects { asset, _, stop in
-                    if let limit, items.count >= limit {
-                        stop.pointee = true
-                        return
-                    }
-                    if seenAssetIds.contains(asset.localIdentifier) { return }
+            if albumIds.contains(AppConstants.virtualZaloSavedAlbumId) {
+                let virtualAssets = fetchSavedFromAppsAssets(includeVideos: includeVideos, precomputedSets: exclusionSets)
+                for asset in virtualAssets {
+                    if let limit, items.count >= limit { break }
+                    if seenAssetIds.contains(asset.localIdentifier) { continue }
                     seenAssetIds.insert(asset.localIdentifier)
-                    items.append(self.makeMediaItem(asset: asset, bucketId: col.localIdentifier, bucketName: colName))
+                    items.append(
+                        makeMediaItem(
+                            asset: asset,
+                            bucketId: AppConstants.virtualZaloSavedAlbumId,
+                            bucketName: "Ảnh & Video lưu từ Zalo / App",
+                            forceZaloFlag: true,
+                            exclusionSets: exclusionSets
+                        )
+                    )
+                }
+            }
+
+            let realAlbumIds = Array(albumIds.filter { $0 != AppConstants.virtualZaloSavedAlbumId })
+            if !realAlbumIds.isEmpty {
+                let collections = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: realAlbumIds, options: nil)
+                collections.enumerateObjects { col, _, _ in
+                    let colName = col.localizedTitle ?? "Album"
+                    let assets = PHAsset.fetchAssets(in: col, options: opts)
+                    assets.enumerateObjects { asset, _, stop in
+                        if let limit, items.count >= limit {
+                            stop.pointee = true
+                            return
+                        }
+                        if seenAssetIds.contains(asset.localIdentifier) { return }
+                        seenAssetIds.insert(asset.localIdentifier)
+                        items.append(
+                            self.makeMediaItem(
+                                asset: asset,
+                                bucketId: col.localIdentifier,
+                                bucketName: colName,
+                                exclusionSets: exclusionSets
+                            )
+                        )
+                    }
                 }
             }
         } else {
@@ -170,7 +226,14 @@ final class PhotoLibraryScanner {
                     stop.pointee = true
                     return
                 }
-                items.append(self.makeMediaItem(asset: asset, bucketId: "all_photos", bucketName: "Gần đây / Camera"))
+                items.append(
+                    self.makeMediaItem(
+                        asset: asset,
+                        bucketId: "all_photos",
+                        bucketName: "Gần đây / Camera",
+                        exclusionSets: exclusionSets
+                    )
+                )
             }
         }
 
@@ -180,15 +243,151 @@ final class PhotoLibraryScanner {
 
     func fetchMediaItems(byLocalIds ids: [String]) -> [PhoneMediaItem] {
         guard !ids.isEmpty else { return [] }
+        let exclusionSets = buildCameraAndScreenshotSets()
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
         var out: [PhoneMediaItem] = []
         assets.enumerateObjects { asset, _, _ in
-            out.append(self.makeMediaItem(asset: asset, bucketId: "manual", bucketName: "Chọn thủ công"))
+            out.append(self.makeMediaItem(asset: asset, bucketId: "manual", bucketName: "Chọn thủ công", exclusionSets: exclusionSets))
         }
         return out
     }
 
-    private func makeMediaItem(asset: PHAsset, bucketId: String, bucketName: String) -> PhoneMediaItem {
+    private struct AssetClassificationSets {
+        let screenshots: Set<String>
+        let nativeCamera: Set<String>
+        let explicitZaloAlbumAssets: Set<String>
+    }
+
+    private func buildCameraAndScreenshotSets() -> AssetClassificationSets {
+        var screenshots = Set<String>()
+        var nativeCamera = Set<String>()
+        var zaloAssets = Set<String>()
+
+        func collectIds(subtype: PHAssetCollectionSubtype, into target: inout Set<String>) {
+            let cols = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: subtype, options: nil)
+            cols.enumerateObjects { col, _, _ in
+                let fetched = PHAsset.fetchAssets(in: col, options: nil)
+                fetched.enumerateObjects { a, _, _ in
+                    target.insert(a.localIdentifier)
+                }
+            }
+        }
+
+        collectIds(subtype: .smartAlbumScreenshots, into: &screenshots)
+        for camSub: PHAssetCollectionSubtype in [
+            .smartAlbumLivePhotos,
+            .smartAlbumDepthEffect,
+            .smartAlbumPanoramas,
+            .smartAlbumSlomoVideos,
+            .smartAlbumTimelapses,
+            .smartAlbumBursts,
+            .smartAlbumSelfPortraits
+        ] {
+            collectIds(subtype: camSub, into: &nativeCamera)
+        }
+
+        let userCols = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
+        userCols.enumerateObjects { col, _, _ in
+            let title = col.localizedTitle ?? ""
+            if title.localizedCaseInsensitiveContains("zalo") {
+                let fetched = PHAsset.fetchAssets(in: col, options: nil)
+                fetched.enumerateObjects { a, _, _ in
+                    zaloAssets.insert(a.localIdentifier)
+                }
+            }
+        }
+
+        return AssetClassificationSets(
+            screenshots: screenshots,
+            nativeCamera: nativeCamera,
+            explicitZaloAlbumAssets: zaloAssets
+        )
+    }
+
+    /// Phân loại ảnh/video tải từ Zalo / Messenger / App ngoài (không phải ảnh chụp từ ống kính Camera gốc iPhone & không phải Screenshot).
+    private func isSavedFromExternalApp(asset: PHAsset, fileName: String, sets: AssetClassificationSets) -> Bool {
+        let id = asset.localIdentifier
+        if sets.explicitZaloAlbumAssets.contains(id) { return true }
+        if sets.screenshots.contains(id) || asset.mediaSubtypes.contains(.photoScreenshot) { return false }
+        if sets.nativeCamera.contains(id) { return false }
+        if asset.mediaSubtypes.contains(.photoLive) || asset.mediaSubtypes.contains(.photoDepthEffect) || asset.mediaSubtypes.contains(.photoPanorama) {
+            return false
+        }
+
+        let lower = fileName.lowercased()
+        let ext = (lower as NSString).pathExtension
+
+        if lower.contains("zalo") || lower.contains("received") || lower.contains("fb_img") {
+            return true
+        }
+
+        if asset.mediaType == .video {
+            // Camera gốc của iPhone luôn quay .MOV; video lưu từ Zalo / Messenger / mạng xã hội về máy là .MP4
+            if ext == "mp4" || ext == "webm" || ext == "mkv" {
+                return true
+            }
+            // Nếu là .MOV nhưng tên file không phải định dạng IMG_xxxx.MOV của Camera iPhone
+            if !Self.isAppleCameraFilename(fileName) {
+                return true
+            }
+            return false
+        } else {
+            // Camera gốc của iPhone (iOS 11+) chụp .HEIC / .DNG; Zalo lưu ảnh về máy dưới dạng .JPG / .JPEG / .PNG / .WEBP
+            if ext == "heic" || ext == "heif" || ext == "dng" {
+                return false
+            }
+            if ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "webp" || ext == "gif" {
+                return true
+            }
+            return !Self.isAppleCameraFilename(fileName)
+        }
+    }
+
+    private static func isAppleCameraFilename(_ name: String) -> Bool {
+        let upper = (name as NSString).deletingPathExtension.uppercased()
+        // Chuẩn Camera iPhone: IMG_1234 hoặc IMG_E1234
+        guard upper.hasPrefix("IMG_") else { return false }
+        let suffix = upper.dropFirst(4)
+        if suffix.count == 4 && suffix.allSatisfy(\.isNumber) { return true }
+        if suffix.count == 5 && suffix.first == "E" && suffix.dropFirst().allSatisfy(\.isNumber) { return true }
+        return false
+    }
+
+    private func fetchSavedFromAppsAssets(includeVideos: Bool, precomputedSets: AssetClassificationSets? = nil) -> [PHAsset] {
+        let sets = precomputedSets ?? buildCameraAndScreenshotSets()
+        let opts = PHFetchOptions()
+        opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        if !includeVideos {
+            opts.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        } else {
+            opts.predicate = NSPredicate(format: "mediaType == %d OR mediaType == %d", PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
+        }
+
+        let all = PHAsset.fetchAssets(with: opts)
+        var matched: [PHAsset] = []
+        // Quét tối đa 2500 tệp mới nhất để giao diện luôn phản hồi tức thì
+        let scanCap = min(all.count, 2500)
+        for idx in 0..<scanCap {
+            let asset = all.object(at: idx)
+            let id = asset.localIdentifier
+            if sets.screenshots.contains(id) || sets.nativeCamera.contains(id) { continue }
+            let resources = PHAssetResource.assetResources(for: asset)
+            let primary = selectPrimaryResource(from: resources, isVideo: asset.mediaType == .video)
+            let fileName = primary?.originalFilename ?? ""
+            if isSavedFromExternalApp(asset: asset, fileName: fileName, sets: sets) {
+                matched.append(asset)
+            }
+        }
+        return matched
+    }
+
+    private func makeMediaItem(
+        asset: PHAsset,
+        bucketId: String,
+        bucketName: String,
+        forceZaloFlag: Bool = false,
+        exclusionSets: AssetClassificationSets
+    ) -> PhoneMediaItem {
         let isVideo = asset.mediaType == .video
         let resources = PHAssetResource.assetResources(for: asset)
         let primary = selectPrimaryResource(from: resources, isVideo: isVideo)
@@ -197,6 +396,7 @@ final class PhotoLibraryScanner {
         let mime = MediaFormatters.inferMimeType(fileName: fileName, isVideo: isVideo)
         let takenDate = asset.creationDate ?? asset.modificationDate ?? Date()
         let takenMillis = Int64(takenDate.timeIntervalSince1970 * 1000.0)
+        let isZaloOrApp = forceZaloFlag || isSavedFromExternalApp(asset: asset, fileName: fileName, sets: exclusionSets)
 
         return PhoneMediaItem(
             id: asset.localIdentifier,
@@ -208,7 +408,8 @@ final class PhotoLibraryScanner {
             mimeType: mime,
             sizeBytes: sizeBytes,
             takenMillis: takenMillis,
-            isVideo: isVideo
+            isVideo: isVideo,
+            isFromZaloOrExternalApp: isZaloOrApp
         )
     }
 
@@ -355,7 +556,8 @@ final class PhotoLibraryScanner {
                     mimeType: mime,
                     sizeBytes: size,
                     takenMillis: takenMs,
-                    isVideo: isVideo
+                    isVideo: isVideo,
+                    isFromZaloOrExternalApp: true
                 )
             )
         }

@@ -3,6 +3,15 @@ import Foundation
 import Photos
 import SwiftUI
 
+enum MediaFilterTab: String, CaseIterable, Identifiable {
+    case all = "Tất cả"
+    case zaloAndApps = "Zalo & App"
+    case videos = "Video"
+    case unsynced = "Chưa sao lưu"
+
+    var id: String { rawValue }
+}
+
 @MainActor
 final class MainViewModel: ObservableObject {
     @Published var isLoggedIn: Bool
@@ -28,6 +37,8 @@ final class MainViewModel: ObservableObject {
     @Published var externalFolders: [ExternalFolderInfo] = []
     @Published var statusByAssetId: [String: SyncStatus] = [:]
     @Published var selectedManualIds: Set<String> = []
+    @Published var mediaFilter: MediaFilterTab = .all
+    @Published var queuedShareCount: Int = 0
 
     @Published var autoBackupEnabled: Bool
     @Published var wifiOnly: Bool
@@ -85,8 +96,31 @@ final class MainViewModel: ObservableObject {
         photoAuthStatus == .authorized || photoAuthStatus == .limited
     }
 
+    var filteredPhoneMedia: [PhoneMediaItem] {
+        switch mediaFilter {
+        case .all:
+            return phoneMedia
+        case .zaloAndApps:
+            return phoneMedia.filter(\.isFromZaloOrExternalApp)
+        case .videos:
+            return phoneMedia.filter(\.isVideo)
+        case .unsynced:
+            return phoneMedia.filter { statusByAssetId[$0.id] != .synced }
+        }
+    }
+
+    func countForFilter(_ tab: MediaFilterTab) -> Int {
+        switch tab {
+        case .all: return phoneMedia.count
+        case .zaloAndApps: return phoneMedia.filter(\.isFromZaloOrExternalApp).count
+        case .videos: return phoneMedia.filter(\.isVideo).count
+        case .unsynced: return phoneMedia.filter { statusByAssetId[$0.id] != .synced }.count
+        }
+    }
+
     func onAppearLoad() async {
         photoAuthStatus = scanner.authorizationStatus()
+        queuedShareCount = SharedUploadQueue.shared.pendingCount()
         await reloadStatusesFromDB()
         if isLoggedIn {
             await refreshServerSummary()
@@ -95,7 +129,22 @@ final class MainViewModel: ObservableObject {
             } else if photoAuthStatus == .notDetermined {
                 await requestPhotoPermission()
             }
+            if queuedShareCount > 0 {
+                await engine.drainSharedQueue()
+                queuedShareCount = SharedUploadQueue.shared.pendingCount()
+                await refreshServerSummary()
+            }
             BackgroundSyncManager.shared.applySchedule()
+        }
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        if url.host == "process-queue" {
+            Task {
+                await engine.drainSharedQueue()
+                queuedShareCount = SharedUploadQueue.shared.pendingCount()
+                await refreshServerSummary()
+            }
         }
     }
 
@@ -223,10 +272,9 @@ final class MainViewModel: ObservableObject {
     }
 
     func selectAllZaloAlbums() {
-        let zaloIds = albums.filter(\.isZalo).map(\.id)
-        if zaloIds.isEmpty {
-            infoMessage = "Chưa thấy Album Zalo trong Thư viện Ảnh. Trên iPhone, bạn có thể lưu ảnh/video Zalo về máy (vào Gần đây) hoặc chọn trực tiếp Chia sẻ → Mít Sync ngay trong Zalo!"
-            return
+        var zaloIds = albums.filter(\.isZalo).map(\.id)
+        if !zaloIds.contains(AppConstants.virtualZaloSavedAlbumId) {
+            zaloIds.append(AppConstants.virtualZaloSavedAlbumId)
         }
         var next = selectedAlbumIds
         next.formUnion(zaloIds)
@@ -236,9 +284,75 @@ final class MainViewModel: ObservableObject {
             prefs.includeVideos = true
             includeVideos = true
         }
-        infoMessage = "Đã bật đồng bộ tất cả \(zaloIds.count) album Zalo (bao gồm Ảnh & Video)!"
+        let foundCount = albums.first(where: { $0.id == AppConstants.virtualZaloSavedAlbumId })?.itemCount ?? 0
+        if foundCount > 0 {
+            infoMessage = "Đã bật đồng bộ mục Ảnh & Video lưu từ Zalo / App (\(foundCount) tệp tìm thấy trên iPhone)!"
+        } else {
+            infoMessage = "Đã bật tự động theo dõi ảnh & video lưu từ Zalo! Khi bạn bấm Lưu ảnh/video trong Zalo, Mít Sync sẽ tự động nhận diện."
+        }
         BackgroundSyncManager.shared.applySchedule()
         Task { await scanPhoneMedia() }
+    }
+
+    /// Tải ngay nhiều tệp ảnh/video lẻ người dùng chọn trực tiếp từ ứng dụng Tệp (VD: video HD Zalo lưu trong Tệp).
+    func uploadPickedMediaFiles(urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        var pickedItems: [PhoneMediaItem] = []
+        for srcURL in urls {
+            let ext = srcURL.pathExtension.lowercased()
+            let isVid = MediaFormatters.supportedVideoExts.contains(ext)
+            let isImg = MediaFormatters.supportedImageExts.contains(ext)
+            guard isVid || isImg else { continue }
+
+            let safeName = srcURL.lastPathComponent.isEmpty ? "zalo_file.\(ext)" : srcURL.lastPathComponent
+            let tempCopy = FileManager.default.temporaryDirectory
+                .appendingPathComponent("picked_\(UUID().uuidString)_\(safeName)")
+            do {
+                if FileManager.default.fileExists(atPath: tempCopy.path) {
+                    try? FileManager.default.removeItem(at: tempCopy)
+                }
+                try FileManager.default.copyItem(at: srcURL, to: tempCopy)
+                let attrs = try? FileManager.default.attributesOfItem(atPath: tempCopy.path)
+                let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+                let date = (attrs?[.creationDate] as? Date) ?? (attrs?[.modificationDate] as? Date) ?? Date()
+                let takenMs = Int64(date.timeIntervalSince1970 * 1000.0)
+                let mime = MediaFormatters.inferMimeType(fileName: safeName, isVideo: isVid)
+
+                pickedItems.append(
+                    PhoneMediaItem(
+                        id: "picked:\(UUID().uuidString)",
+                        source: .temporaryPickedFile(fileURL: tempCopy),
+                        bucketId: "picked_files",
+                        bucketName: "Tệp đã chọn",
+                        relativePath: safeName,
+                        fileName: safeName,
+                        mimeType: mime,
+                        sizeBytes: size,
+                        takenMillis: takenMs,
+                        isVideo: isVid,
+                        isFromZaloOrExternalApp: true
+                    )
+                )
+            } catch {
+                continue
+            }
+        }
+
+        guard !pickedItems.isEmpty else {
+            errorMessage = "Không đọc được tệp ảnh/video đã chọn từ ứng dụng Tệp."
+            return
+        }
+        infoMessage = "Đang tải thẳng \(pickedItems.count) tệp từ ứng dụng Tệp lên \(siteTitle)..."
+        engine.startSync(manualItems: pickedItems, isBackground: false)
+    }
+
+    func selectAllUnsyncedInCurrentFilter() {
+        let candidates = filteredPhoneMedia.filter { statusByAssetId[$0.id] != .synced }.map(\.id)
+        if candidates.isEmpty {
+            infoMessage = "Tất cả tệp trong danh sách đang xem đều đã được sao lưu!"
+            return
+        }
+        selectedManualIds.formUnion(candidates)
     }
 
     func addExternalFolder(url: URL) {
