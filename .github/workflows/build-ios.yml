@@ -15,6 +15,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: write
+
 jobs:
   build-unsigned-ipa:
     name: Build iOS App (.ipa)
@@ -43,17 +46,27 @@ jobs:
         env:
           BUILD_CONFIG: ${{ github.event.inputs.configuration || 'Release' }}
         run: |
-          xcodebuild \
+          mkdir -p build
+          set -o pipefail
+          if ! xcodebuild \
             -project MitSync.xcodeproj \
             -scheme MitSync \
             -configuration "$BUILD_CONFIG" \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            build
+            build 2>&1 | tee build/xcodebuild.log; then
+            echo "### Build Errors" >> "$GITHUB_STEP_SUMMARY"
+            grep -E "error:|BUILD FAILED|fatal error:" build/xcodebuild.log | head -n 30 | while IFS= read -r line; do
+              echo "::error::$line"
+              echo "- $line" >> "$GITHUB_STEP_SUMMARY"
+            done
+            exit 1
+          fi
 
       - name: Package .ipa
         env:
@@ -61,7 +74,7 @@ jobs:
         run: |
           APP_PATH="build/DerivedData/Build/Products/${BUILD_CONFIG}-iphoneos/MitSync.app"
           if [ ! -d "$APP_PATH" ]; then
-            echo "Không tìm thấy $APP_PATH"
+            echo "::error::Không tìm thấy $APP_PATH"
             exit 1
           fi
           mkdir -p build/Payload
@@ -76,3 +89,16 @@ jobs:
           name: MitSync-iOS-IPA
           path: build/MitSync-iOS-v1.1.0-unsigned.ipa
           retention-days: 30
+
+      - name: Publish IPA to GitHub Release (latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.1.0"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "build/MitSync-iOS-v1.1.0-unsigned.ipa" --clobber
+          else
+            gh release create "$TAG" "build/MitSync-iOS-v1.1.0-unsigned.ipa" \
+              --title "Mít Sync iOS $TAG" \
+              --notes "Bản build tự động từ GitHub Actions (unsigned IPA dùng cho SideStore / AltStore / Sideloadly)."
+          fi

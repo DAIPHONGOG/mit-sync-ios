@@ -149,7 +149,7 @@ private struct MediaGridCell: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(isPicked ? MitColors.primary : .clear, lineWidth: isPicked ? 3 : 0)
+                    .strokeBorder(isPicked ? MitColors.primary : Color.clear, lineWidth: isPicked ? 3 : 0)
             )
         }
         .buttonStyle(.plain)

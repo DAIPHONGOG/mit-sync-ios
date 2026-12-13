@@ -88,11 +88,12 @@ final class BackupEngine: ObservableObject {
             if let manualItems, !manualItems.isEmpty {
                 targets = manualItems
             } else {
+                let includeVideos = prefs.includeVideos
                 let photoItems = await Task.detached(priority: .utility) {
-                    self.scanner.scanMediaItems(albumIds: selectedAlbums, includeVideos: self.prefs.includeVideos)
+                    PhotoLibraryScanner.shared.scanMediaItems(albumIds: selectedAlbums, includeVideos: includeVideos)
                 }.value
                 let extItems = await Task.detached(priority: .utility) {
-                    self.scanner.scanExternalFolders(extBookmarks, includeVideos: self.prefs.includeVideos).0
+                    PhotoLibraryScanner.shared.scanExternalFolders(extBookmarks, includeVideos: includeVideos).0
                 }.value
                 let maxVideoBytes: Int64 = prefs.maxVideoMb <= 0
                     ? Int64.max

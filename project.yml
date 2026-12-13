@@ -27,6 +27,8 @@ targets:
       - path: MitSync
         excludes:
           - "**/*.md"
+          - "Resources/Info.plist"
+          - "Resources/*.entitlements"
       - path: Shared
     info:
       path: MitSync/Resources/Info.plist
@@ -85,6 +87,9 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: MitSyncShareExtension
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
       - path: Shared
     info:
       path: MitSyncShareExtension/Info.plist

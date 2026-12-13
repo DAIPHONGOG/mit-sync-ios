@@ -192,9 +192,10 @@ final class MainViewModel: ObservableObject {
         let includeVid = prefs.includeVideos
         let bookmarks = prefs.externalFolders
         let result = await Task.detached(priority: .userInitiated) { () -> ([PhoneAlbumBucket], [PhoneMediaItem], [ExternalFolderInfo]) in
-            let albumList = self.scanner.scanAlbums(includeVideos: includeVid)
-            let photoItems = self.scanner.scanMediaItems(albumIds: nil, includeVideos: includeVid, limit: 1500)
-            let (extItems, extInfos) = self.scanner.scanExternalFolders(bookmarks, includeVideos: includeVid)
+            let scanner = PhotoLibraryScanner.shared
+            let albumList = scanner.scanAlbums(includeVideos: includeVid)
+            let photoItems = scanner.scanMediaItems(albumIds: nil, includeVideos: includeVid, limit: 1500)
+            let (extItems, extInfos) = scanner.scanExternalFolders(bookmarks, includeVideos: includeVid)
             var merged: [PhoneMediaItem] = []
             var seen = Set<String>()
             for it in (photoItems + extItems) {
