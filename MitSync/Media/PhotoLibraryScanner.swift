@@ -263,17 +263,20 @@ final class PhotoLibraryScanner {
         var nativeCamera = Set<String>()
         var zaloAssets = Set<String>()
 
-        func collectIds(subtype: PHAssetCollectionSubtype, into target: inout Set<String>) {
+        func collectIds(subtype: PHAssetCollectionSubtype) -> Set<String> {
+            var out = Set<String>()
             let cols = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: subtype, options: nil)
-            cols.enumerateObjects { col, _, _ in
+            for cIdx in 0..<cols.count {
+                let col = cols.object(at: cIdx)
                 let fetched = PHAsset.fetchAssets(in: col, options: nil)
-                fetched.enumerateObjects { a, _, _ in
-                    target.insert(a.localIdentifier)
+                for aIdx in 0..<fetched.count {
+                    out.insert(fetched.object(at: aIdx).localIdentifier)
                 }
             }
+            return out
         }
 
-        collectIds(subtype: .smartAlbumScreenshots, into: &screenshots)
+        screenshots.formUnion(collectIds(subtype: .smartAlbumScreenshots))
         for camSub: PHAssetCollectionSubtype in [
             .smartAlbumLivePhotos,
             .smartAlbumDepthEffect,
@@ -283,16 +286,17 @@ final class PhotoLibraryScanner {
             .smartAlbumBursts,
             .smartAlbumSelfPortraits
         ] {
-            collectIds(subtype: camSub, into: &nativeCamera)
+            nativeCamera.formUnion(collectIds(subtype: camSub))
         }
 
         let userCols = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
-        userCols.enumerateObjects { col, _, _ in
+        for cIdx in 0..<userCols.count {
+            let col = userCols.object(at: cIdx)
             let title = col.localizedTitle ?? ""
             if title.localizedCaseInsensitiveContains("zalo") {
                 let fetched = PHAsset.fetchAssets(in: col, options: nil)
-                fetched.enumerateObjects { a, _, _ in
-                    zaloAssets.insert(a.localIdentifier)
+                for aIdx in 0..<fetched.count {
+                    zaloAssets.insert(fetched.object(at: aIdx).localIdentifier)
                 }
             }
         }
