@@ -1,0 +1,129 @@
+name: MitSync
+options:
+  bundleIdPrefix: store.khanhhuyen
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+  defaultConfig: Release
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_USER_SCRIPT_SANDBOXING: "YES"
+    SWIFT_STRICT_CONCURRENCY: "minimal"
+
+targets:
+  MitSync:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: MitSync
+        excludes:
+          - "**/*.md"
+      - path: Shared
+    info:
+      path: MitSync/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Mít Sync
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSPhotoLibraryUsageDescription: "Mít Sync cần quyền đọc ảnh và video trên iPhone để tự động sao lưu lên Album Bé Mít (khanhhuyen.store) mà không làm giảm chất lượng gốc."
+        NSPhotoLibraryAddUsageDescription: "Mít Sync có thể lưu ảnh vào Thư viện Ảnh khi bạn yêu cầu."
+        NSLocalNetworkUsageDescription: "Mít Sync tìm máy chủ gia đình (LAN) để tải ảnh và video tốc độ cao khi bạn ở nhà."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        BGTaskSchedulerPermittedIdentifiers:
+          - store.khanhhuyen.mitsync.refresh
+          - store.khanhhuyen.mitsync.processing
+        UIBackgroundModes:
+          - fetch
+          - processing
+        CFBundleURLTypes:
+          - CFBundleURLName: store.khanhhuyen.mitsync
+            CFBundleURLSchemes:
+              - mitsync
+    entitlements:
+      path: MitSync/Resources/MitSync.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.store.khanhhuyen.mitsync
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: store.khanhhuyen.mitsync
+        PRODUCT_NAME: MitSync
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic
+        INFOPLIST_FILE: MitSync/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: MitSync/Resources/MitSync.entitlements
+    dependencies:
+      - target: MitSyncShareExtension
+        embed: true
+
+  MitSyncShareExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: MitSyncShareExtension
+      - path: Shared
+    info:
+      path: MitSyncShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Mít Sync
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSLocalNetworkUsageDescription: "Mít Sync kết nối máy chủ gia đình (LAN) để tải nhanh ảnh và video bạn vừa chia sẻ."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSExtension:
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 50
+              NSExtensionActivationSupportsMovieWithMaxCount: 20
+              NSExtensionActivationSupportsFileWithMaxCount: 50
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+    entitlements:
+      path: MitSyncShareExtension/MitSyncShareExtension.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.store.khanhhuyen.mitsync
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: store.khanhhuyen.mitsync.share
+        PRODUCT_NAME: MitSyncShareExtension
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+        INFOPLIST_FILE: MitSyncShareExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: MitSyncShareExtension/MitSyncShareExtension.entitlements
+
+schemes:
+  MitSync:
+    build:
+      targets:
+        MitSync: all
+        MitSyncShareExtension: all
+    run:
+      config: Debug
+    archive:
+      config: Release

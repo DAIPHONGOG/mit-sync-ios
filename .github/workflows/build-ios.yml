@@ -1,0 +1,78 @@
+name: Build MitSync iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: "Cấu hình build (Release / Debug)"
+        required: false
+        default: "Release"
+        type: choice
+        options:
+          - Release
+          - Debug
+  push:
+    branches:
+      - main
+
+jobs:
+  build-unsigned-ipa:
+    name: Build iOS App (.ipa)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer 2>/dev/null || true
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build MitSync (Unsigned for Sideloadly / AltStore / SideStore)
+        env:
+          BUILD_CONFIG: ${{ github.event.inputs.configuration || 'Release' }}
+        run: |
+          xcodebuild \
+            -project MitSync.xcodeproj \
+            -scheme MitSync \
+            -configuration "$BUILD_CONFIG" \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Package .ipa
+        env:
+          BUILD_CONFIG: ${{ github.event.inputs.configuration || 'Release' }}
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/${BUILD_CONFIG}-iphoneos/MitSync.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Không tìm thấy $APP_PATH"
+            exit 1
+          fi
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          cd build
+          zip -r -y "MitSync-iOS-v1.1.0-unsigned.ipa" Payload
+          ls -lh "MitSync-iOS-v1.1.0-unsigned.ipa"
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MitSync-iOS-IPA
+          path: build/MitSync-iOS-v1.1.0-unsigned.ipa
+          retention-days: 30
