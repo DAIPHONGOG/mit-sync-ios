@@ -85,7 +85,8 @@ $metaObj = [ordered]@{
   updatedAt   = (Get-Date).ToUniversalTime().ToString('o')
 }
 $metaPath = Join-Path $LocalWebAppDir 'ios-meta.json'
-$metaObj | ConvertTo-Json -Depth 3 | Set-Content -Path $metaPath -Encoding UTF8
+$metaJson = $metaObj | ConvertTo-Json -Depth 3
+[IO.File]::WriteAllText($metaPath, $metaJson, (New-Object System.Text.UTF8Encoding($false)))
 
 if ($SkipUpload) {
   Write-Host "  [BO QUA UP WEB] Da chay voi -SkipUpload." -ForegroundColor Yellow
