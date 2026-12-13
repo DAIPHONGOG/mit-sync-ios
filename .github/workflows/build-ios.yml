@@ -15,13 +15,17 @@ on:
     branches:
       - main
 
+concurrency:
+  group: build-mit-sync-ios
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
 jobs:
   build-unsigned-ipa:
     name: Build iOS App (.ipa)
-    runs-on: macos-15
+    runs-on: macos-15-intel
 
     steps:
       - name: Checkout source
